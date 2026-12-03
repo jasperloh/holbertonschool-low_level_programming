@@ -1,5 +1,14 @@
 # C Memory Maps — AI Memory Visualizer
 
+## Quick summary for peer review
+
+| Program | Main memory lesson |
+|---|---|
+| stack_example | Automatic objects end at function return; reused addresses do not extend lifetimes. |
+| heap_example | The caller owns two separate allocations per person; incomplete cleanup loses Alice’s name. |
+| aliasing_example | Two pointers share one allocation; freeing it invalidates both aliases. |
+| crash_example | An unchecked NULL return leads to an invalid write, not a failed allocation in this run. |
+
 ## 1. Method and evidence
 
 Programs: `stack_example.c`, `heap_example.c`, `aliasing_example.c`, `crash_example.c`.
@@ -20,7 +29,7 @@ I used the terminal output from my MacBook Pro for all four programs. I also ran
 make aliasing_example CFLAGS="-Wall -Wextra -Werror -pedantic -std=gnu89 -g -Wno-error=use-after-free"
 ```
 
-Make reported that `aliasing_example` was up to date, so this command did not rebuild it. No Valgrind was used for these runs. I used the source code to build the memory maps below and compared them with the printed output. They are not direct snapshots of memory. `X` means an object's lifetime has ended, not that its bytes have been erased. Heap maps exclude memory used internally by the standard library.
+Make reported that `aliasing_example` was up to date, so this command did not rebuild it. No Valgrind was used for these runs. I used the source code to build the memory maps below and compared them with the printed output. They are not direct snapshots of memory. `X` means an object's lifetime has ended, not that its bytes have been erased. Heap maps exclude memory used internally by the standard library. I use stack diagrams as a logical model of automatic storage duration; a compiler may keep some variables in registers. An object becoming invalid does not mean its old bytes are immediately erased.
 
 ## 2. stack_example.c
 
@@ -177,7 +186,7 @@ After W0 returns, only main remains; after main returns, its function call ends 
 
 ### Validation
 
-I observed that marker addresses at consecutive depths differ by `0x40` (64 bytes) in the Mac run; depth 0 to 3 differs by `0xC0` (192 bytes). For comparison, the separate AI-run Linux execution printed marker addresses `0x7ffedc7080cc`, `0x7ffedc70809c`, `0x7ffedc70806c`, `0x7ffedc70803c`, spaced 48 bytes apart. Both show descending addresses and reverse-order returns. I cannot use either run to establish a universal C stack frame size. There are no explicit heap allocations or pointer reassignments within a dump_frame function call.
+I observed that marker addresses at consecutive depths differ by `0x40` (64 bytes) in the Mac run; depth 0 to 3 differs by `0xC0` (192 bytes). For comparison, my normal Holberton Linux run printed marker addresses `0x7ffe9ec77e14`, `0x7ffe9ec77de4`, `0x7ffe9ec77db4`, `0x7ffe9ec77d84`, spaced 48 bytes apart. My Valgrind run also showed 48-byte spacing. Both show descending addresses and reverse-order returns. I cannot use either run to establish a universal C stack frame size. There are no explicit heap allocations or pointer reassignments within a dump_frame function call.
 
 ## 3. heap_example.c
 
@@ -185,7 +194,7 @@ I observed that marker addresses at consecutive depths differ by `0x40` (64 byte
 
 ```text
 STACK main: alice=NULL, bob=NULL
-HEAP: empty
+HEAP: no explicit application allocations
 ```
 
 ### Step 2 — person_new("Alice", 30) (51; 10–33)
@@ -205,7 +214,7 @@ HEAP H1: Person {name -> H2, age=30}
 HEAP H2: [A,l,i,c,e,NUL]
 ```
 
-Line 33 returns p. Its local pointer lifetime ends but H1 and H2 remain alive; main receives H1 in alice.
+Line 33 returns p. Its local pointer lifetime ends but H1 and H2 remain alive; main receives H1 in alice. On successful return, ownership of both allocations transfers to main: it must free the name first and then the Person structure. The name pointer inside the structure is the reference needed to release the separate string.
 
 ### Step 3 — Bob created (52)
 
@@ -268,7 +277,7 @@ Correction to code (not applied to demonstration): free `p->name` before `p`, an
 
 ```text
 STACK main: a=NULL, b=NULL, n=5
-HEAP: empty
+HEAP: no explicit application allocations
 ```
 
 ### Step 2 — make_numbers (30; 4–20)
@@ -291,7 +300,7 @@ STACK main: a ----+
             n=5
 ```
 
-The pointer variables are separate, but their values refer to the same allocation. No second array is created. I observed: `a=0x100d795a0 b=0x100d795a0 a[2]=22 b[2]=22`.
+The pointer variables are separate, but their values refer to the same allocation. Main owns H1 and must release it exactly once; b is an alias, not a second independently owned allocation. No second array is created. I observed: `a=0x100d795a0 b=0x100d795a0 a[2]=22 b[2]=22`.
 
 ### Step 4 — free(a) (38)
 
@@ -333,7 +342,7 @@ Correction to code (not applied): perform all accesses before free(a), then assi
 
 ```text
 STACK main: nums=NULL, n=0
-HEAP: empty
+HEAP: no explicit application allocations
 ```
 
 ### Step 2 — allocate_numbers(0) (30; 4–10)
@@ -341,7 +350,7 @@ HEAP: empty
 ```text
 STACK main: nums=NULL, n=0
 STACK allocate_numbers: n=0, arr=NULL, i=0
-HEAP: empty
+HEAP: no explicit application allocations
 ```
 
 The condition n <= 0 is true. Line 10 returns NULL before malloc at line 12 is reached. The helper's local variables end; nums receives NULL again.
@@ -350,7 +359,7 @@ The condition n <= 0 is true. Line 10 returns NULL before malloc at line 12 is r
 
 ```text
 STACK main: nums=NULL, n=0
-HEAP: no allocation
+HEAP: no integer array allocated
 nums[0] = 42 -> attempts to access an integer through NULL
                 no live integer object exists at the target
 ```
@@ -363,7 +372,7 @@ crash_example: deterministic NULL dereference (segmentation fault)
 zsh: segmentation fault  ./crash_example
 ```
 
-I observed a segmentation fault reported by the shell. I did not record the numeric exit status. Lines 34 and 36 were not reached in the observed execution. No array was allocated or leaked. The process terminated abnormally rather than returning normally from main. The C language does not guarantee a segmentation fault for every NULL dereference.
+I observed a segmentation fault reported by the shell. I did not record the numeric exit status. Lines 34 and 36 were not reached in the observed execution. No integer array was allocated or leaked. There is no array ownership to transfer to main on this path. The process terminated abnormally rather than returning normally from main. The C language does not guarantee a segmentation fault for every NULL dereference.
 
 Correction to code (not applied): check nums == NULL immediately after allocate_numbers and return an error before accessing nums[0]. A positive n alone does not eliminate allocation failure.
 
@@ -374,7 +383,7 @@ I used the source code and terminal output to identify the following problems in
 | Earlier AI explanation | Problem | Corrected model and evidence |
 |---|---|---|
 | “Each recursive function call has its own local variables,” with local_int, local_buf and marker grouped together by depth. | Incomplete: this can imply that all three variables persist across recursive calls. | I distinguish the lifetimes: only marker and the walk_stack parameters persist within each active recursive function call. dump_frame returns before recursion (lines 22–26), and line 28 calls it again. Identical entry/exit addresses demonstrate reuse, not continuous lifetime. |
-| The stack frame address spacing is 64 bytes. | Misleading if generalized to every build or interpreted as a complete memory layout. | I observed 64-byte spacing on my Mac; the separate AI-run Linux execution showed 48-byte spacing. These are observed differences between corresponding addresses, not a universal C rule. |
+| The stack frame address spacing is 64 bytes. | Misleading if generalized to every build or interpreted as a complete memory layout. | I observed 64-byte spacing on my Mac; my normal Holberton Linux execution showed 48-byte spacing. These are observed differences between corresponding addresses, not a universal C rule. |
 | The pointer still contains the old address after free. | Useful as a conceptual picture but incomplete as a portable C statement. | I corrected the map to show that both aliases lose their valid target when free(a) ends the allocation's lifetime. The old address was printed in the observed run, but dangling pointer values are not safe to evaluate or rely on in C. |
 
 ## 7. Conclusion and verification status

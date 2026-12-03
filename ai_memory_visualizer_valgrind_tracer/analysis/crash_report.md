@@ -1,5 +1,9 @@
 # Crash Report — crash_example.c
 
+## Quick summary for peer review
+
+The root cause is an unchecked NULL return from allocate_numbers(0). The function returns before malloc, so no integer array exists. Line 32 attempts to write through NULL; the observed result is SIGSEGV. I distinguish the predictable invalid operation from the particular crash behaviour, which C does not guarantee.
+
 ## 1. Objective
 
 My objective is to identify the exact memory misuse that caused the segmentation fault and explain the full sequence of events using the source code, my memory maps and my previous Valgrind results. I did not modify the original program.
@@ -58,7 +62,7 @@ The root cause is the missing check of the returned pointer in `main()`. Returni
 
 ## 4. Step-by-step memory map
 
-These maps show logical object lifetimes rather than exact physical stack layouts.
+These maps show logical object lifetimes rather than exact physical stack layouts. Heap labels refer to the intended integer array, not internal library allocations.
 
 ### Step 1: Enter main()
 
@@ -102,7 +106,7 @@ allocate_numbers() frame: ended
 HEAP: No integer array
 ```
 
-The called function's local variables have reached the end of their lifetimes. The returned NULL value is assigned to `nums`. There is no heap object to access and no dangling pointer to a former array.
+The called function's local variables have reached the end of their lifetimes. The returned NULL value is assigned to `nums`. There is no heap array to access and no dangling pointer to a former array. If allocation had succeeded, main would own the returned array and would need to free it once. On this path, no ownership is transferred.
 
 ### Step 4: Attempt the invalid write
 
@@ -180,7 +184,7 @@ I have not applied or tested this suggested fix because the task requires analys
 
 The causal chain is: zero array size -> early NULL return -> unchecked pointer assignment -> invalid four-byte write -> SIGSEGV in the observed environment. The underlying bug is the missing return-value check, and the category of undefined behaviour is NULL pointer dereference. The segmentation fault is the observable result, not the root cause.
 
-I can explain the failure from the source code and existing runtime evidence without relying on repeated execution or trial-and-error debugging.
+The source code and existing runtime evidence are sufficient to explain the failure without repeated execution or trial-and-error debugging. Before submission, I still need to independently verify the AI-assisted reasoning and be able to explain this causal chain myself.
 
 ## References used for verification
 

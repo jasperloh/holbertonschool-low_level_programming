@@ -1,5 +1,9 @@
 # Valgrind Analysis
 
+## Quick summary for peer review
+
+I observed five reported errors across four separate runs: one lost allocation, three use-after-free accesses and one NULL-pointer write. The stack example reported no errors. The crash also left a reachable library buffer, which is not a definitely lost allocation.
+
 ## Objective and testing environment
 
 I used Valgrind Memcheck 3.18.1 in my Holberton Linux environment to investigate the four C programs from Task 1. I compared the reported errors with the pointer relationships and object lifetimes described in my memory maps. I did not change the C programs to fix their deliberate errors.
@@ -90,7 +94,7 @@ bob -------------------> Person (0x4a8c520)
                           age = 41
 ```
 
-Bob's name and structure are both freed. However, `person_free_partial(alice)` frees only Alice's structure. Freeing a structure does not automatically free another allocation referenced by one of its pointer members.
+On successful return from person_new(), main owns both the Person and its separately allocated name. It must release the name before the structure. Bob's name and structure are both freed at lines 66 and 67. However, `person_free_partial(alice)` frees only Alice's structure. Freeing a structure does not automatically free another allocation referenced by one of its pointer members.
 
 ```text
 After cleanup:
@@ -103,7 +107,7 @@ Alice name:      still allocated (6 bytes), no reachable owner
 
 The lifetime of Alice's name allocation has not ended through `free()`. Instead, the program loses the pointer needed to release it. This is why Valgrind classifies it as definitely lost, rather than indirectly lost: the parent structure has already been freed, not merely leaked.
 
-The allocation trace identifies line 21 in `person_new()` and its caller at line 51 in `main()`. The trace identifies where the leaked block was allocated; the cause of the leak is the incomplete cleanup later.
+The allocation trace identifies line 21 in `person_new()` and its caller at line 51 in `main()`. The trace identifies where the leaked block was allocated; the cause is the incomplete cleanup at line 69, which calls person_free_partial() and frees only the structure at line 41.
 
 The report shows zero indirectly lost, possibly lost, still reachable and suppressed bytes. No invalid accesses or uninitialised-value errors were reported.
 
@@ -127,7 +131,7 @@ b ----+               [1] 11   0x4a8c484
                       [4] 44   0x4a8c490
 ```
 
-The assignment `b = a` copies the pointer, not the array. Both pointers refer to the same allocation. At line 38, `free(a)` ends the lifetime of the entire array. Both pointers become dangling; `free()` does not automatically set them to NULL.
+The assignment `b = a` copies the pointer, not the array. Both pointers refer to the same allocation. Main owns that block and must free it exactly once; b is an alias. At line 38, `free(a)` ends the lifetime of the entire array. Both pointers become dangling; `free()` does not automatically set them to NULL.
 
 ```text
 After free(a):
@@ -138,6 +142,8 @@ b --x--+
 
 No live integer array remains at that allocation.
 ```
+
+Line 40 also prints a dangling pointer value. This is not a portable safe operation because the pointer value becomes indeterminate when its target lifetime ends. Memcheck did not report a separate error for that print; its silence does not establish that the operation is safe.
 
 ### Error 1: invalid read of size 4 (use-after-free)
 
